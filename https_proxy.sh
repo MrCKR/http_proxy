@@ -15,6 +15,7 @@ CREDENTIAL_FILE="/etc/stunnel/pi-squid-https-proxy.credential"
 CERT_FULLCHAIN_FILE="/etc/stunnel/pi-squid-https-proxy/fullchain.pem"
 CERT_KEY_FILE="/etc/stunnel/pi-squid-https-proxy/privkey.pem"
 ACME_HOME="/root/.acme.sh"
+ACME_INSTALL_URL="https://raw.githubusercontent.com/acmesh-official/acme.sh/master/acme.sh"
 STUNNEL_RELOAD_HELPER="/usr/local/sbin/pi-squid-https-reload-stunnel.sh"
 PROXY_CONTROL_SCRIPT="/usr/local/sbin/pi-squid-https-proxy-control.sh"
 PROXY_SYSTEMD_UNIT_FILE="/etc/systemd/system/pi-squid-https-proxy.service"
@@ -286,29 +287,65 @@ install_core_packages() {
 }
 
 install_acme_support_packages() {
-  need_install="no"
-  if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
-    need_install="yes"
-  fi
-  [ "$need_install" = "yes" ] || return 0
+  need_download_tool="no"
+  need_crontab="no"
 
-  log "安装证书申请依赖：curl/wget"
+  if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+    need_download_tool="yes"
+  fi
+
+  if ! command -v crontab >/dev/null 2>&1; then
+    need_crontab="yes"
+  fi
+
+  [ "$need_download_tool" = "yes" ] || [ "$need_crontab" = "yes" ] || return 0
+
+  log "安装证书申请依赖"
   case "$OS_FAMILY" in
     debian)
       export DEBIAN_FRONTEND=noninteractive
       apt-get update
-      apt-get install -y curl ca-certificates
+
+      if [ "$need_download_tool" = "yes" ]; then
+        apt-get install -y curl ca-certificates
+      fi
+
+      if [ "$need_crontab" = "yes" ]; then
+        apt-get install -y cron >/dev/null 2>&1 || \
+          warn "cron 安装失败，将在缺少 crontab 时回退到 acme.sh --force 安装"
+      fi
       ;;
     rhel)
-      if command -v dnf >/dev/null 2>&1; then
-        dnf install -y curl ca-certificates
-      else
-        yum install -y curl ca-certificates
+      if [ "$need_download_tool" = "yes" ]; then
+        if command -v dnf >/dev/null 2>&1; then
+          dnf install -y curl ca-certificates
+        else
+          yum install -y curl ca-certificates
+        fi
+      fi
+
+      if [ "$need_crontab" = "yes" ]; then
+        if command -v dnf >/dev/null 2>&1; then
+          dnf install -y cronie >/dev/null 2>&1 || \
+            warn "cronie 安装失败，将在缺少 crontab 时回退到 acme.sh --force 安装"
+        else
+          yum install -y cronie >/dev/null 2>&1 || \
+            warn "cronie 安装失败，将在缺少 crontab 时回退到 acme.sh --force 安装"
+        fi
       fi
       ;;
     alpine)
       apk update
-      apk add --no-cache curl ca-certificates
+
+      if [ "$need_download_tool" = "yes" ]; then
+        apk add --no-cache curl ca-certificates
+      fi
+
+      if [ "$need_crontab" = "yes" ]; then
+        apk add --no-cache cronie >/dev/null 2>&1 || \
+          apk add --no-cache dcron >/dev/null 2>&1 || \
+          warn "cron/crontab 安装失败，将在缺少 crontab 时回退到 acme.sh --force 安装"
+      fi
       ;;
   esac
 }
@@ -1264,17 +1301,33 @@ fetch_url_to_stdout() {
 }
 
 ensure_acme_sh() {
+  force_install="no"
+
   install_acme_support_packages
 
   if [ -x "$ACME_HOME/acme.sh" ]; then
     return 0
   fi
 
+  if ! command -v crontab >/dev/null 2>&1; then
+    force_install="yes"
+    warn "未检测到 crontab，将以 acme.sh --force 模式安装；证书自动续期需要你后续自行确认"
+  fi
+
   log "安装 acme.sh"
-  if [ -n "$ACME_ACCOUNT_EMAIL" ]; then
-    fetch_url_to_stdout https://get.acme.sh | sh -s email="$ACME_ACCOUNT_EMAIL"
+
+  if [ "$force_install" = "yes" ]; then
+    if [ -n "$ACME_ACCOUNT_EMAIL" ]; then
+      fetch_url_to_stdout "$ACME_INSTALL_URL" | sh -s -- --install-online --email "$ACME_ACCOUNT_EMAIL" --force
+    else
+      fetch_url_to_stdout "$ACME_INSTALL_URL" | sh -s -- --install-online --force
+    fi
   else
-    fetch_url_to_stdout https://get.acme.sh | sh
+    if [ -n "$ACME_ACCOUNT_EMAIL" ]; then
+      fetch_url_to_stdout "$ACME_INSTALL_URL" | sh -s -- --install-online --email "$ACME_ACCOUNT_EMAIL"
+    else
+      fetch_url_to_stdout "$ACME_INSTALL_URL" | sh -s -- --install-online
+    fi
   fi
 
   [ -x "$ACME_HOME/acme.sh" ] || die "acme.sh 安装失败"
