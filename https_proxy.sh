@@ -27,6 +27,7 @@ SQUID_PID_FILE="/var/run/pi-squid-https-proxy-squid.pid"
 STUNNEL_PID_FILE="/var/run/pi-squid-https-proxy-stunnel.pid"
 SQUID_LOG_DIR="/var/log/pi-squid-https-proxy"
 SQUID_SPOOL_DIR="/var/spool/pi-squid-https-proxy"
+STUNNEL_LOG_FILE="/var/log/pi-squid-https-proxy/stunnel.log"
 
 DOMAIN=""
 HTTPS_PORT="443"
@@ -807,6 +808,7 @@ print_config_preview() {
   printf '额外安全端口：%s\n' "$SAFE_EXTRA_PORTS"
   printf 'Squid 配置文件：%s\n' "$SQUID_CONF"
   printf 'stunnel 配置文件：%s\n' "$STUNNEL_CONF"
+  printf 'stunnel 日志文件：%s\n' "$STUNNEL_LOG_FILE"
 }
 
 prepare_dirs() {
@@ -1093,6 +1095,8 @@ pid = $STUNNEL_PID_FILE
 foreground = no
 setuid = root
 setgid = root
+debug = notice
+output = $STUNNEL_LOG_FILE
 socket = l:TCP_NODELAY=1
 socket = r:TCP_NODELAY=1
 sslVersionMin = TLSv1.2
@@ -1641,10 +1645,17 @@ EOF
 
 测试命令：
   curl --proxy-user '$PROXY_USER:你的代理密码' -x 'https://$DOMAIN:$HTTPS_PORT' https://ifconfig.me
+  curl.exe --proxy "https://$DOMAIN:$HTTPS_PORT" --proxy-user "$PROXY_USER:你的代理密码" https://api.ipify.org
+
+使用要求：
+  这是 HTTPS 代理入口，客户端必须使用 https://$DOMAIN:$HTTPS_PORT
+  不要把代理地址写成 http://IP:$HTTPS_PORT，否则 TLS 握手前就可能被对端重置
+  若客户端只支持 HTTP 代理或 SOCKS5 代理，请改用 http_proxy.sh 或其他代理类型
 
 文件位置：
   Squid 配置：$SQUID_CONF
   stunnel 配置：$STUNNEL_CONF
+  stunnel 日志：$STUNNEL_LOG_FILE
   密码文件：$PASSWD_FILE
   状态文件：$STATE_FILE
 EOF
@@ -1862,10 +1873,12 @@ action_status() {
   printf '状态文件存在：%s\n' "$STATE_LOADED"
   printf '代理域名：%s\n' "$DOMAIN"
   printf 'HTTPS 入口端口：%s\n' "$HTTPS_PORT"
+  printf '代理使用方式：https://%s:%s（不要使用 IP 或 http://）\n' "$DOMAIN" "$HTTPS_PORT"
   printf 'Squid 内部端口：127.0.0.1:%s\n' "$SQUID_PORT"
   printf '证书模式：%s\n' "$(certificate_mode_label "$CERT_MODE")"
   printf 'Squid 配置：%s\n' "$SQUID_CONF"
   printf 'stunnel 配置：%s\n' "$STUNNEL_CONF"
+  printf 'stunnel 日志：%s\n' "$STUNNEL_LOG_FILE"
   printf '证书链：%s\n' "$CERT_FULLCHAIN_FILE"
   printf '私钥：%s\n' "$CERT_KEY_FILE"
   if [ "$CERT_MODE" = "dns_cf" ]; then
