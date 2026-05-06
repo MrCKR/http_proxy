@@ -787,6 +787,7 @@ print_config_preview() {
   printf 'HTTPS 入口端口：%s\n' "$HTTPS_PORT"
   printf 'HTTPS 监听地址：%s\n' "$LISTEN_ADDR"
   printf 'Squid 内部端口：127.0.0.1:%s\n' "$SQUID_PORT"
+  printf 'NAT/宿主机转发：外部 %s/tcp -> 本机 %s/tcp（不要转发到 %s）\n' "$HTTPS_PORT" "$HTTPS_PORT" "$SQUID_PORT"
   printf '代理用户：%s\n' "$PROXY_USER"
   printf '代理密码：%s\n' "$PASSWORD_STATUS"
   printf '证书模式：%s\n' "$(certificate_mode_label "$CERT_MODE")"
@@ -1650,6 +1651,7 @@ EOF
 使用要求：
   这是 HTTPS 代理入口，客户端必须使用 https://$DOMAIN:$HTTPS_PORT
   不要把代理地址写成 http://IP:$HTTPS_PORT，否则 TLS 握手前就可能被对端重置
+  若有宿主机/NAT 端口转发，必须将外部 $HTTPS_PORT/tcp 转发到这台机器的 $HTTPS_PORT/tcp，而不是 127.0.0.1:$SQUID_PORT
   若客户端只支持 HTTP 代理或 SOCKS5 代理，请改用 http_proxy.sh 或其他代理类型
 
 文件位置：

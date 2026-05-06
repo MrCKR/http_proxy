@@ -24,6 +24,10 @@ https root:
 curl -fsSL https://raw.githubusercontent.com/MrCKR/http_proxy/refs/heads/main/https_proxy.sh -o https_proxy.sh && chmod +x https_proxy.sh && sh ./https_proxy.sh
 ```
 
+## HTTPS 说明
+
+- 对外端口是 HTTPS 端口 不是 Squid 端口,所以在配置宿主机端口转发时要转发到 HTTPS 端口
+
 ## Cloudflare Token
 
 HTTPS 脚本如果选择 Cloudflare DNS 验证，会要求填写：
