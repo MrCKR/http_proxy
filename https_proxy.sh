@@ -36,6 +36,7 @@ PASSWORD_STATUS="未修改"
 NEED_PASSWORD_UPDATE="yes"
 ALLOW_CIDRS=""
 ALLOW_CIDRS_NORMALIZED=""
+ALLOW_CIDRS_ENFORCED="yes"
 LISTEN_ADDR="0.0.0.0"
 FIREWALL_MODE="auto"
 VISIBLE_HOSTNAME="squid-https-proxy"
@@ -164,6 +165,7 @@ load_state() {
     # shellcheck disable=SC1090
     . "$STATE_FILE"
     STATE_LOADED="yes"
+    ALLOW_CIDRS_NORMALIZED="$ALLOW_CIDRS"
   fi
 }
 
@@ -177,6 +179,7 @@ HTTPS_PORT='$HTTPS_PORT'
 SQUID_PORT='$SQUID_PORT'
 PROXY_USER='$PROXY_USER'
 ALLOW_CIDRS='$ALLOW_CIDRS_NORMALIZED'
+ALLOW_CIDRS_ENFORCED='$ALLOW_CIDRS_ENFORCED'
 LISTEN_ADDR='$LISTEN_ADDR'
 FIREWALL_MODE='$FIREWALL_MODE'
 VISIBLE_HOSTNAME='$VISIBLE_HOSTNAME'
@@ -488,8 +491,14 @@ validate_cloudflare_id() {
 }
 
 validate_firewall_capability() {
+  ALLOW_CIDRS_ENFORCED="yes"
   [ -n "$ALLOW_CIDRS_NORMALIZED" ] || return 0
-  [ "$FIREWALL_MODE" != "no" ] || die "HTTPS 入口经过 stunnel 后，来源白名单必须依赖防火墙生效；不能把防火墙模式设为 no"
+
+  if [ "$FIREWALL_MODE" = "no" ]; then
+    ALLOW_CIDRS_ENFORCED="no"
+    warn "已设置来源白名单，但防火墙模式为 no；将继续部署，来源白名单不会生效，仅依赖账号密码保护"
+    return 0
+  fi
 
   if command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
     return 0
@@ -501,7 +510,9 @@ validate_firewall_capability() {
     return 0
   fi
 
-  die "未检测到可用的防火墙工具，无法按来源白名单限制 HTTPS 代理入口"
+  ALLOW_CIDRS_ENFORCED="no"
+  warn "未检测到可用的防火墙工具；将继续部署，但来源白名单不会生效，仅依赖账号密码保护"
+  return 0
 }
 
 validate_config() {
@@ -601,6 +612,16 @@ certificate_mode_label() {
     manual) printf '使用现有证书文件' ;;
     *) printf '未知' ;;
   esac
+}
+
+allow_cidrs_display() {
+  if [ -z "$ALLOW_CIDRS_NORMALIZED" ]; then
+    printf '任意来源，需认证'
+  elif [ "$ALLOW_CIDRS_ENFORCED" = "yes" ]; then
+    printf '%s（通过防火墙限制）' "$ALLOW_CIDRS_NORMALIZED"
+  else
+    printf '%s（未生效：当前环境无法应用防火墙限制）' "$ALLOW_CIDRS_NORMALIZED"
+  fi
 }
 
 collect_config() {
@@ -742,11 +763,7 @@ print_config_preview() {
       printf 'Cloudflare Account ID：%s\n' "$CF_ACCOUNT_ID"
     fi
   fi
-  if [ -n "$ALLOW_CIDRS_NORMALIZED" ]; then
-    printf '来源白名单：%s（通过防火墙限制）\n' "$ALLOW_CIDRS_NORMALIZED"
-  else
-    printf '来源白名单：任意来源，需认证\n'
-  fi
+  printf '来源白名单：%s\n' "$(allow_cidrs_display)"
   printf '防火墙模式：%s\n' "$FIREWALL_MODE"
   printf 'realm：%s\n' "$REALM"
   printf 'visible_hostname：%s\n' "$VISIBLE_HOSTNAME"
@@ -1439,6 +1456,11 @@ configure_firewall() {
     return 0
   }
 
+  if [ -n "$ALLOW_CIDRS_NORMALIZED" ] && [ "$ALLOW_CIDRS_ENFORCED" != "yes" ]; then
+    warn "当前环境无法应用来源白名单；将继续以账号密码保护方式运行"
+    return 0
+  fi
+
   case "$(firewall_backend)" in
     firewalld)
       if [ -n "$ALLOW_CIDRS_NORMALIZED" ]; then
@@ -1575,7 +1597,15 @@ EOF
 EOF
 
   if [ -n "$ALLOW_CIDRS_NORMALIZED" ]; then
-    printf '来源白名单（防火墙层）：\n  %s\n' "$ALLOW_CIDRS_NORMALIZED"
+    if [ "$ALLOW_CIDRS_ENFORCED" = "yes" ]; then
+      printf '来源白名单（防火墙层）：\n  %s\n' "$ALLOW_CIDRS_NORMALIZED"
+    else
+      printf '来源白名单（未生效，仅记录）：\n  %s\n' "$ALLOW_CIDRS_NORMALIZED"
+      cat <<EOF
+警告：
+  当前环境未能应用防火墙限制，以上白名单仅作记录，实际仍允许任意来源在认证后访问。
+EOF
+    fi
   else
     cat <<EOF
 安全提醒：
@@ -1797,6 +1827,11 @@ action_status() {
   printf '记录代理密码：%s\n' "$status_pass"
   if [ -n "$ALLOW_CIDRS" ]; then
     printf '记录来源白名单：%s\n' "$ALLOW_CIDRS"
+    if [ "$ALLOW_CIDRS_ENFORCED" = "yes" ]; then
+      printf '白名单生效状态：已通过防火墙限制\n'
+    else
+      printf '白名单生效状态：未生效，仅作记录\n'
+    fi
   else
     printf '记录来源白名单：任意来源或未记录\n'
   fi
