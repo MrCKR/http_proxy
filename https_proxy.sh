@@ -169,9 +169,18 @@ load_state() {
     STATE_LOADED="yes"
     ALLOW_CIDRS_NORMALIZED="$ALLOW_CIDRS"
   fi
+
+  normalize_cloudflare_scope
+}
+
+normalize_cloudflare_scope() {
+  if [ -n "$CF_ZONE_ID" ]; then
+    CF_ACCOUNT_ID=""
+  fi
 }
 
 write_state() {
+  normalize_cloudflare_scope
   mkdir -p "$(dirname "$STATE_FILE")"
   umask 077
   cat > "$STATE_FILE" <<EOF
@@ -601,6 +610,7 @@ validate_config() {
     [ -r "$CERT_FULLCHAIN_FILE" ] || die "证书链文件不存在或不可读：$CERT_FULLCHAIN_FILE"
     [ -r "$CERT_KEY_FILE" ] || die "私钥文件不存在或不可读：$CERT_KEY_FILE"
   else
+    normalize_cloudflare_scope
     [ -n "$CF_ZONE_ID" ] || [ -n "$CF_ACCOUNT_ID" ] || \
       die "使用 Cloudflare DNS 验证时，必须至少填写 Zone ID 或 Account ID"
     validate_cloudflare_id "Cloudflare Zone ID" "$CF_ZONE_ID"
@@ -726,10 +736,15 @@ collect_config() {
         ACME_ACCOUNT_EMAIL="$INPUT_VALUE"
         prompt_secret "Cloudflare API Token；留空则尝试复用 acme.sh 已保存凭据: "
         CF_TOKEN="$INPUT_VALUE"
-        prompt_input "Cloudflare Zone ID；单域名推荐填写，可留空改填 Account ID" "$CF_ZONE_ID"
+        prompt_input "Cloudflare Zone ID；单域名推荐填写，填写后将跳过 Account ID" "$CF_ZONE_ID"
         CF_ZONE_ID="$INPUT_VALUE"
-        prompt_input "Cloudflare Account ID；如果已填写 Zone ID 可留空" "$CF_ACCOUNT_ID"
-        CF_ACCOUNT_ID="$INPUT_VALUE"
+        if [ -n "$CF_ZONE_ID" ]; then
+          CF_ACCOUNT_ID=""
+        else
+          prompt_input "Cloudflare Account ID；仅当 Zone ID 留空时才需要填写" "$CF_ACCOUNT_ID"
+          CF_ACCOUNT_ID="$INPUT_VALUE"
+        fi
+        normalize_cloudflare_scope
         break
         ;;
       2|manual)
@@ -797,8 +812,7 @@ print_config_preview() {
   else
     if [ -n "$CF_ZONE_ID" ]; then
       printf 'Cloudflare Zone ID：%s\n' "$CF_ZONE_ID"
-    fi
-    if [ -n "$CF_ACCOUNT_ID" ]; then
+    elif [ -n "$CF_ACCOUNT_ID" ]; then
       printf 'Cloudflare Account ID：%s\n' "$CF_ACCOUNT_ID"
     fi
   fi
@@ -1460,6 +1474,7 @@ remove_iptables_whitelist() {
 
 request_dns_cf_certificate() {
   ensure_acme_sh
+  normalize_cloudflare_scope
 
   if [ -n "$CF_TOKEN" ]; then
     CF_Token="$CF_TOKEN"
@@ -1471,15 +1486,15 @@ request_dns_cf_certificate() {
   if [ -n "$CF_ZONE_ID" ]; then
     CF_Zone_ID="$CF_ZONE_ID"
     export CF_Zone_ID
+    unset CF_Account_ID 2>/dev/null || true
   else
     unset CF_Zone_ID 2>/dev/null || true
-  fi
-
-  if [ -n "$CF_ACCOUNT_ID" ]; then
-    CF_Account_ID="$CF_ACCOUNT_ID"
-    export CF_Account_ID
-  else
-    unset CF_Account_ID 2>/dev/null || true
+    if [ -n "$CF_ACCOUNT_ID" ]; then
+      CF_Account_ID="$CF_ACCOUNT_ID"
+      export CF_Account_ID
+    else
+      unset CF_Account_ID 2>/dev/null || true
+    fi
   fi
 
   log "通过 Cloudflare DNS 验证申请或更新 TLS 证书：$DOMAIN"
@@ -1886,8 +1901,7 @@ action_status() {
   if [ "$CERT_MODE" = "dns_cf" ]; then
     if [ -n "$CF_ZONE_ID" ]; then
       printf 'Cloudflare Zone ID：%s\n' "$CF_ZONE_ID"
-    fi
-    if [ -n "$CF_ACCOUNT_ID" ]; then
+    elif [ -n "$CF_ACCOUNT_ID" ]; then
       printf 'Cloudflare Account ID：%s\n' "$CF_ACCOUNT_ID"
     fi
   fi
