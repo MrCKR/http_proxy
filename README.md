@@ -1,3 +1,33 @@
+## 一键参数化部署 (`deploy_proxy.sh`)
+
+面向 **64MB / 128MB 小内存、仅开放部分高位端口的 NAT VPS**，将 `http_proxy.sh` 和 `https_proxy.sh` 整合为非交互、幂等更新脚本，并自动补全全部缺失依赖（含 Alpine 下 `acme.sh` 所需的 `openssl`、`curl`、`tar`、`gzip`、`cronie`/`dcron` 等，自动识别 Cloudflare `CF_ZONE_ID` 及空闲内部回环端口）。
+
+### 一行命令直接部署（推荐，公开仓库免 GitHub Token）
+
+**HTTPS 代理（域名加密 + Cloudflare DNS 自动签发证书，无需 80/443）：**
+
+```sh
+(command -v curl >/dev/null || apk add --no-cache curl || (apt-get update && apt-get install -y curl)) && curl -fsSL https://raw.githubusercontent.com/MrCKR/http_proxy/refs/heads/main/deploy_proxy.sh -o deploy_proxy.sh && sh ./deploy_proxy.sh --domain proxy.example.com --port 34567 --user proxyuser --pass '你的密码' --cf-token '你的CF_Token'
+```
+
+**HTTP 代理（无域名场景）：**
+
+```sh
+(command -v curl >/dev/null || apk add --no-cache curl || (apt-get update && apt-get install -y curl)) && curl -fsSL https://raw.githubusercontent.com/MrCKR/http_proxy/refs/heads/main/deploy_proxy.sh -o deploy_proxy.sh && sh ./deploy_proxy.sh --mode http --port 34567 --user proxyuser --pass '你的密码'
+```
+
+> 非 root 用户请把 `sh ./deploy_proxy.sh` 替换为 `sudo sh ./deploy_proxy.sh`。密码也可省略 `--pass`，首次将自动生成强随机密码，后续重跑自动保留原密码。
+
+### 常用管理命令
+
+```sh
+sh ./deploy_proxy.sh check       # 仅校验参数并预览（不需 root，不改动系统）
+sh ./deploy_proxy.sh status      # 查看运行状态、外部入口和凭据
+sh ./deploy_proxy.sh uninstall   # 停止服务并移除规则与脚本生成的文件
+sh ./deploy_proxy.sh purge       # 执行 uninstall 并卸载 squid / stunnel 包
+sh ./deploy_proxy.sh --help      # 查看全部可选参数
+```
+
 # http_proxy
 
 http sudo:
