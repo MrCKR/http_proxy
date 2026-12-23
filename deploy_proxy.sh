@@ -1279,7 +1279,7 @@ write_stunnel_reload_helper() {
   cat > "$STUNNEL_RELOAD_HELPER" <<EOF
 #!/bin/sh
 set -eu
-if [ -x "$PROXY_CONTROL_SCRIPT" ]; then
+if [ -f "$STUNNEL_CONF" ] && [ -s "$STUNNEL_PID_FILE" ] && [ -x "$PROXY_CONTROL_SCRIPT" ]; then
   "$PROXY_CONTROL_SCRIPT" restart-stunnel >/dev/null 2>&1 || true
 fi
 EOF
@@ -1835,12 +1835,16 @@ ensure_certificate() {
     log "通过 Cloudflare DNS 验证签发/更新 TLS 证书：$DOMAIN"
     issue_rc=0
     if [ "$FORCE_RENEW_CERT" = "yes" ]; then
-      "$acme_bin" --issue --force --server letsencrypt --keylength ec-256 --dns dns_cf -d "$DOMAIN" || issue_rc=$?
+      "$acme_bin" --issue --force --server letsencrypt --keylength ec-384 --dns dns_cf -d "$DOMAIN" || issue_rc=$?
     else
-      "$acme_bin" --issue --server letsencrypt --keylength ec-256 --dns dns_cf -d "$DOMAIN" || issue_rc=$?
+      "$acme_bin" --issue --server letsencrypt --keylength ec-384 --dns dns_cf -d "$DOMAIN" || issue_rc=$?
     fi
     if [ "$issue_rc" -ne 0 ] && [ "$issue_rc" -ne 2 ]; then
-      die "Cloudflare DNS 签发失败（退出码 $issue_rc）；请确认 Token 具备 Zone->DNS->Edit 与 Zone->Zone->Read 权限，或在高级配置区手动填写 CF_ZONE_ID"
+      if [ -n "$CF_ZONE_ID" ]; then
+        die "Cloudflare DNS 签发失败（退出码 $issue_rc）；请查看上方 acme.sh 报错输出，并确认 CF_TOKEN 具备该域名的 Zone->DNS->Edit 权限"
+      else
+        die "Cloudflare DNS 签发失败（退出码 $issue_rc）；请确认 Token 具备 Zone->DNS->Edit 与 Zone->Zone->Read 权限，或在高级配置区手动填写 CF_ZONE_ID"
+      fi
     fi
     RENEWAL_NOTICE="当前使用 Cloudflare DNS 自动验证；续期不依赖 80/443 端口。"
   else
@@ -1855,9 +1859,9 @@ ensure_certificate() {
     fi
     issue_rc=0
     if [ "$FORCE_RENEW_CERT" = "yes" ]; then
-      "$acme_bin" --issue --force --server letsencrypt --keylength ec-256 --standalone -d "$DOMAIN" || issue_rc=$?
+      "$acme_bin" --issue --force --server letsencrypt --keylength ec-384 --standalone -d "$DOMAIN" || issue_rc=$?
     else
-      "$acme_bin" --issue --server letsencrypt --keylength ec-256 --standalone -d "$DOMAIN" || issue_rc=$?
+      "$acme_bin" --issue --server letsencrypt --keylength ec-384 --standalone -d "$DOMAIN" || issue_rc=$?
     fi
     if [ "$STANDALONE_TEMP_80" = "yes" ]; then
       close_port_generic "80"
@@ -2114,7 +2118,9 @@ test_proxy_local() {
   err_file="/tmp/proxy-test-err.$$"
   if [ "$PROXY_MODE" = "https" ]; then
     if curl -fsS --max-time 20 --proxy-user "$PROXY_USER:$ACTIVE_PASS" --proxy-insecure \
-      -x "https://$test_host:$EFFECTIVE_LISTEN_PORT" https://api.ipify.org >"$ip_file" 2>"$err_file"; then
+      -x "https://$test_host:$EFFECTIVE_LISTEN_PORT" https://api64.ipify.org >"$ip_file" 2>"$err_file" || \
+      curl -fsS --max-time 20 --proxy-user "$PROXY_USER:$ACTIVE_PASS" --proxy-insecure \
+      -x "https://$test_host:$EFFECTIVE_LISTEN_PORT" https://ifconfig.me/ip >"$ip_file" 2>"$err_file"; then
       log "本机 HTTPS 代理测试通过，出口 IP：$(cat "$ip_file" 2>/dev/null || true)"
     else
       warn "本机 HTTPS 代理测试失败，错误如下："
@@ -2122,7 +2128,9 @@ test_proxy_local() {
     fi
   else
     if curl -fsS --max-time 15 --proxy-user "$PROXY_USER:$ACTIVE_PASS" \
-      -x "http://$test_host:$EFFECTIVE_LISTEN_PORT" https://api.ipify.org >"$ip_file" 2>"$err_file"; then
+      -x "http://$test_host:$EFFECTIVE_LISTEN_PORT" https://api64.ipify.org >"$ip_file" 2>"$err_file" || \
+      curl -fsS --max-time 15 --proxy-user "$PROXY_USER:$ACTIVE_PASS" \
+      -x "http://$test_host:$EFFECTIVE_LISTEN_PORT" https://ifconfig.me/ip >"$ip_file" 2>"$err_file"; then
       log "本机 HTTP 代理测试通过，出口 IP：$(cat "$ip_file" 2>/dev/null || true)"
     else
       warn "本机 HTTP 代理测试失败，错误如下："
