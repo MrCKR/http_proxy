@@ -1693,21 +1693,24 @@ cert_matches_and_valid() {
   [ -n "$cert_pub" ] && [ "$cert_pub" = "$key_pub" ] || return 1
 
   # 校验证书域名匹配（支持 SAN / 通配符 / 旧版状态回退）
-  if openssl x509 -in "$cert_file" -noout -checkhost "$DOMAIN" >/tmp/cert-host.$$ 2>&1; then
-    if grep -qi 'does match certificate' /tmp/cert-host.$$ 2>/dev/null; then
-      rm -f /tmp/cert-host.$$
-      return 0
-    fi
-    rm -f /tmp/cert-host.$$
+  host_out="/tmp/cert-host.$$"
+  openssl x509 -in "$cert_file" -noout -checkhost "$DOMAIN" >"$host_out" 2>&1 || true
+  if grep -qi 'does match certificate' "$host_out" 2>/dev/null; then
+    rm -f "$host_out"
+    return 0
+  fi
+  if grep -qi 'does NOT match certificate' "$host_out" 2>/dev/null; then
+    rm -f "$host_out"
     return 1
   fi
-  rm -f /tmp/cert-host.$$
+  rm -f "$host_out"
 
-  # 兼容不支持 -checkhost 的旧版 openssl
+  # 兼容不支持 -checkhost 的极旧版 openssl
   if [ "$OLD_DOMAIN" = "$DOMAIN" ]; then
     return 0
   fi
-  openssl x509 -in "$cert_file" -noout -text 2>/dev/null | grep -Fq "DNS:$DOMAIN"
+  escaped_dom="$(printf '%s' "$DOMAIN" | sed 's/\./\\./g')"
+  openssl x509 -in "$cert_file" -noout -text 2>/dev/null | grep -Eq "(^|[[:space:],])DNS:${escaped_dom}($|[[:space:],])"
 }
 
 extract_cf_zone_id_from_json() {
@@ -1880,6 +1883,67 @@ ensure_certificate() {
 
   chmod 600 "$CERT_KEY_FILE"
   chmod 644 "$CERT_FULLCHAIN_FILE"
+}
+
+remove_acme_domain_entry() {
+  stale_dom="$1"
+  [ -n "$stale_dom" ] || return 0
+  case "$stale_dom" in
+    .|..|*[!A-Za-z0-9.-]*) return 0 ;;
+    *.*) ;;
+    *) return 0 ;;
+  esac
+
+  removed_any="no"
+  if [ -x "$ACME_HOME/acme.sh" ]; then
+    if [ -d "$ACME_HOME/${stale_dom}_ecc" ]; then
+      "$ACME_HOME/acme.sh" --remove -d "$stale_dom" --ecc >/dev/null 2>&1 || true
+      rm -rf "$ACME_HOME/${stale_dom}_ecc"
+      removed_any="yes"
+    fi
+    if [ -d "$ACME_HOME/$stale_dom" ]; then
+      "$ACME_HOME/acme.sh" --remove -d "$stale_dom" >/dev/null 2>&1 || true
+      rm -rf "$ACME_HOME/$stale_dom"
+      removed_any="yes"
+    fi
+  else
+    for d in "$ACME_HOME/${stale_dom}_ecc" "$ACME_HOME/$stale_dom"; do
+      if [ -d "$d" ]; then
+        rm -rf "$d"
+        removed_any="yes"
+      fi
+    done
+  fi
+
+  if [ "$removed_any" = "yes" ]; then
+    log "已自动清理旧域名 $stale_dom 的 acme.sh 证书与定时续期任务"
+  fi
+}
+
+cleanup_superseded_acme_domains() {
+  keep_domain="${1:-}"
+
+  if [ "$OLD_STATE_EXISTS" = "yes" ] && [ "$OLD_MODE" = "https" ] && \
+     [ "${OLD_CERT_SOURCE:-managed}" = "managed" ] && [ -n "$OLD_DOMAIN" ] && \
+     [ "$OLD_DOMAIN" != "$keep_domain" ]; then
+    remove_acme_domain_entry "$OLD_DOMAIN"
+  fi
+
+  [ -d "$ACME_HOME" ] || return 0
+  for conf_file in "$ACME_HOME"/*/*.conf; do
+    [ -f "$conf_file" ] || continue
+    if grep -Fq "$MANAGED_CERT_FULLCHAIN" "$conf_file" 2>/dev/null || \
+       grep -Fq "$STUNNEL_RELOAD_HELPER" "$conf_file" 2>/dev/null; then
+      conf_dom="$(sed -n "s/^Le_Domain=//p" "$conf_file" 2>/dev/null | head -n 1 | tr -d "'\"")"
+      if [ -z "$conf_dom" ]; then
+        conf_base="$(basename "$conf_file")"
+        conf_dom="${conf_base%.conf}"
+      fi
+      if [ -n "$conf_dom" ] && [ "$conf_dom" != "$keep_domain" ]; then
+        remove_acme_domain_entry "$conf_dom"
+      fi
+    fi
+  done
 }
 
 cidr_family() {
@@ -2271,6 +2335,11 @@ action_deploy() {
   configure_selinux_ports
   configure_firewall
   restart_active_service
+  if [ "$PROXY_MODE" = "https" ] && [ "$CERT_SOURCE" = "managed" ]; then
+    cleanup_superseded_acme_domains "$DOMAIN"
+  else
+    cleanup_superseded_acme_domains ""
+  fi
   write_all_state
   test_proxy_local
   print_summary
@@ -2456,6 +2525,7 @@ action_uninstall() {
     rm -f "$STUNNEL_RELOAD_HELPER" "$PROXY_CONTROL_SCRIPT"
     rm -rf "$PROXY_RUN_DIR"
     if [ "$target_cert_source" = "managed" ]; then
+      cleanup_superseded_acme_domains ""
       rm -f "$MANAGED_CERT_FULLCHAIN" "$MANAGED_CERT_KEY"
       log "已删除脚本托管的证书文件"
     fi
